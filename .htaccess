@@ -1,14 +1,20 @@
-
 # Disable directory listing
 Options -Indexes
 
-# Set default page
+# Default page
 DirectoryIndex index.php
 
-# Protect sensitive files
-<FilesMatch "^(schema\.sql|\.env|\.git|docker-compose\.yml|Dockerfile|README\.md)$">
+# Security: Block sensitive files from web access
+<FilesMatch "^(schema\.sql|\.env|\.git|docker-compose\.yml|Dockerfile|README\.md)">
     Require all denied
 </FilesMatch>
 
-# Set default character encoding
+# Security Headers
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set X-XSS-Protection "1; mode=block"
+</IfModule>
+
+# Enable UTF-8 encoding
 AddDefaultCharset UTF-8

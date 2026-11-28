@@ -55,4 +55,3 @@ if ($deleted > 0) {
 }
 
 exit;
-?>

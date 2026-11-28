@@ -1,23 +1,16 @@
-
 FROM php:8.2-apache
 
-# Install required PHP extensions
-RUN docker-php-ext-install mysqli
+# Install MySQLi extension for PHP
+RUN docker-php-ext-install mysqli && docker-php-ext-enable mysqli
 
-# Enable Apache modules
+# Enable Apache rewrite & headers modules
 RUN a2enmod rewrite headers
 
-# Copy project files into Apache web directory
+# Copy application files to web root
 COPY . /var/www/html/
 
-# Set permissions
+# Set file permissions
 RUN chown -R www-data:www-data /var/www/html
 
-# Set working directory
-WORKDIR /var/www/html
-
-# Apache listens on port 80
 EXPOSE 80
-
-# Start Apache
 CMD ["apache2-foreground"]

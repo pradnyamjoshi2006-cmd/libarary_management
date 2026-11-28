@@ -541,4 +541,3 @@ HTML;
 
     return ['success' => $sent, 'message' => $sent ? 'Test email sent successfully! Check your inbox.' : $err];
 }
-?>
