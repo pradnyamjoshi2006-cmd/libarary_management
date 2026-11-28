@@ -1,14 +1,16 @@
 
 <?php
 
-// Database configuration
+// ========================================
+// DATABASE CONFIGURATION
+// ========================================
+
 $host     = getenv("DB_HOST") ?: "localhost";
 $username = getenv("DB_USER") ?: "root";
 $password = getenv("DB_PASS") !== false ? getenv("DB_PASS") : "";
 $database = getenv("DB_NAME") ?: "library_management";
 $port     = getenv("DB_PORT") ? (int)getenv("DB_PORT") : 3306;
 
-// Initialize MySQL connection
 $conn = mysqli_init();
 
 $useSSL = (
@@ -26,7 +28,7 @@ if ($useSSL) {
 
     $conn->ssl_set(NULL, NULL, NULL, NULL, NULL);
 
-    @$conn->real_connect(
+    $conn->real_connect(
         $host,
         $username,
         $password,
@@ -38,7 +40,7 @@ if ($useSSL) {
 
 } else {
 
-    @$conn->real_connect(
+    $conn->real_connect(
         $host,
         $username,
         $password,
@@ -48,17 +50,19 @@ if ($useSSL) {
 
 }
 
-// Check database connection
+// ========================================
+// CHECK CONNECTION
+// ========================================
+
 if ($conn->connect_error) {
-    die("Database connection failed: " . $conn->connect_error);
+    die("Database connection failed.");
 }
 
-// Set character encoding
 $conn->set_charset("utf8mb4");
 
 
 // ========================================
-// AUTO-CREATE EMAIL SETTINGS TABLE
+// CREATE EMAIL SETTINGS TABLE
 // ========================================
 
 $createEmailSettingsTable = "
@@ -83,7 +87,10 @@ CREATE TABLE IF NOT EXISTS `email_settings` (
 $conn->query($createEmailSettingsTable);
 
 
-// Insert default email settings
+// ========================================
+// INSERT DEFAULT EMAIL SETTINGS
+// ========================================
+
 $conn->query("
 INSERT IGNORE INTO `email_settings`
 (
@@ -113,7 +120,7 @@ VALUES
 
 
 // ========================================
-// AUTO-CREATE NOTIFICATION LOGS TABLE
+// CREATE NOTIFICATION LOGS TABLE
 // ========================================
 
 $createLogsTable = "
@@ -132,4 +139,4 @@ CREATE TABLE IF NOT EXISTS `notification_logs` (
 
 $conn->query($createLogsTable);
 
-?>
+// No closing PHP tag
