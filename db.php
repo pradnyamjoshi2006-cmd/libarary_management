@@ -1,30 +1,66 @@
+
 <?php
 
-$host = "localhost";
-$username = "root";
-$password = "";
-$database = "library_management";
+// Database configuration
+$host     = getenv("DB_HOST") ?: "localhost";
+$username = getenv("DB_USER") ?: "root";
+$password = getenv("DB_PASS") !== false ? getenv("DB_PASS") : "";
+$database = getenv("DB_NAME") ?: "library_management";
+$port     = getenv("DB_PORT") ? (int)getenv("DB_PORT") : 3306;
 
-// Connect to MySQL server
-$conn = @new mysqli($host, $username, $password, $database);
+// Initialize MySQL connection
+$conn = mysqli_init();
 
-if ($conn->connect_error) {
-    // If the database does not exist, try to connect to MySQL and create it
-    $rootConn = @new mysqli($host, $username, $password);
-    if (!$rootConn->connect_error) {
-        $rootConn->query("CREATE DATABASE IF NOT EXISTS `$database` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-        $rootConn->close();
-        $conn = @new mysqli($host, $username, $password, $database);
+$useSSL = (
+    getenv("DB_SSL") === "true" ||
+    getenv("DB_SSL") === "1"
+);
+
+if ($useSSL) {
+
+    $flags = MYSQLI_CLIENT_SSL;
+
+    if (defined('MYSQLI_CLIENT_SSL_DONT_VERIFY_SERVER_CERT')) {
+        $flags |= MYSQLI_CLIENT_SSL_DONT_VERIFY_SERVER_CERT;
     }
+
+    $conn->ssl_set(NULL, NULL, NULL, NULL, NULL);
+
+    @$conn->real_connect(
+        $host,
+        $username,
+        $password,
+        $database,
+        $port,
+        NULL,
+        $flags
+    );
+
+} else {
+
+    @$conn->real_connect(
+        $host,
+        $username,
+        $password,
+        $database,
+        $port
+    );
+
 }
 
+// Check database connection
 if ($conn->connect_error) {
-    die("Database connection failed: " . $conn->connect_error . "<br><small>Please make sure MySQL is running in your XAMPP/WAMP control panel.</small>");
+    die("Database connection failed: " . $conn->connect_error);
 }
 
+// Set character encoding
 $conn->set_charset("utf8mb4");
 
-// Auto-migration: Ensure essential tables exist so features like Gmail notifications work immediately
+
+// ========================================
+// AUTO-CREATE EMAIL SETTINGS TABLE
+// ========================================
+
 $createEmailSettingsTable = "
 CREATE TABLE IF NOT EXISTS `email_settings` (
     `id` INT PRIMARY KEY DEFAULT 1,
@@ -39,18 +75,47 @@ CREATE TABLE IF NOT EXISTS `email_settings` (
     `notify_on_issue` TINYINT(1) NOT NULL DEFAULT 1,
     `notify_on_return` TINYINT(1) NOT NULL DEFAULT 1,
     `notify_on_overdue` TINYINT(1) NOT NULL DEFAULT 1,
-    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ";
+
 $conn->query($createEmailSettingsTable);
 
-// Ensure default settings row exists
+
+// Insert default email settings
 $conn->query("
-INSERT IGNORE INTO `email_settings` (`id`, `smtp_host`, `smtp_port`, `smtp_secure`, `sender_name`, `notifications_enabled`, `notify_on_issue`, `notify_on_return`, `notify_on_overdue`)
-VALUES (1, 'smtp.gmail.com', 587, 'tls', 'Library Management System', 1, 1, 1, 1)
+INSERT IGNORE INTO `email_settings`
+(
+    `id`,
+    `smtp_host`,
+    `smtp_port`,
+    `smtp_secure`,
+    `sender_name`,
+    `notifications_enabled`,
+    `notify_on_issue`,
+    `notify_on_return`,
+    `notify_on_overdue`
+)
+VALUES
+(
+    1,
+    'smtp.gmail.com',
+    587,
+    'tls',
+    'Library Management System',
+    1,
+    1,
+    1,
+    1
+)
 ");
 
-// Auto-create notification_logs table
+
+// ========================================
+// AUTO-CREATE NOTIFICATION LOGS TABLE
+// ========================================
+
 $createLogsTable = "
 CREATE TABLE IF NOT EXISTS `notification_logs` (
     `log_id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -58,11 +123,13 @@ CREATE TABLE IF NOT EXISTS `notification_logs` (
     `recipient_name` VARCHAR(150) DEFAULT NULL,
     `subject` VARCHAR(255) NOT NULL,
     `notification_type` VARCHAR(50) NOT NULL,
-    `status` ENUM('Sent', 'Failed', 'Pending') NOT NULL DEFAULT 'Sent',
+    `status` ENUM('Sent', 'Failed', 'Pending')
+        NOT NULL DEFAULT 'Sent',
     `error_message` TEXT DEFAULT NULL,
     `sent_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ";
+
 $conn->query($createLogsTable);
 
 ?>
