@@ -72,6 +72,12 @@ INSERT IGNORE INTO `email_settings` (`id`, `smtp_host`, `smtp_port`, `smtp_secur
 VALUES (1, 'smtp.gmail.com', 587, 'tls', 'Library Management System', 1, 1, 1, 1)
 ");
 
+// Safely add brevo_api_key column for HTTPS email delivery (for hosts that block SMTP ports like Render Free)
+$colCheck = $conn->query("SHOW COLUMNS FROM `email_settings` LIKE 'brevo_api_key'");
+if ($colCheck && $colCheck->num_rows === 0) {
+    $conn->query("ALTER TABLE `email_settings` ADD COLUMN `brevo_api_key` VARCHAR(255) NOT NULL DEFAULT '' AFTER `sender_email`");
+}
+
 // Auto-create notification_logs table
 $createLogsTable = "
 CREATE TABLE IF NOT EXISTS `notification_logs` (

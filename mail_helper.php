@@ -3,26 +3,85 @@ require_once "db.php";
 require_once "gmail_mailer.php";
 
 /**
- * Fetch current email & Gmail settings
+ * Fetch current email & Gmail settings (with Render/cloud environment variable fallback)
  */
 function getEmailSettings($conn) {
+    $row = null;
     $res = $conn->query("SELECT * FROM email_settings WHERE id = 1");
-    if ($res && $row = $res->fetch_assoc()) {
-        return $row;
+    if ($res && $fetched = $res->fetch_assoc()) {
+        $row = $fetched;
     }
-    return [
-        'smtp_host' => 'smtp.gmail.com',
-        'smtp_port' => 587,
-        'smtp_secure' => 'tls',
-        'smtp_user' => '',
-        'smtp_pass' => '',
-        'sender_name' => 'Library Management System',
-        'sender_email' => '',
-        'notifications_enabled' => 1,
-        'notify_on_issue' => 1,
-        'notify_on_return' => 1,
-        'notify_on_overdue' => 1
-    ];
+
+    if (!$row) {
+        $row = [
+            'smtp_host' => 'smtp.gmail.com',
+            'smtp_port' => 587,
+            'smtp_secure' => 'tls',
+            'smtp_user' => '',
+            'smtp_pass' => '',
+            'sender_name' => 'Library Management System',
+            'sender_email' => '',
+            'brevo_api_key' => '',
+            'apps_script_url' => '',
+            'notifications_enabled' => 1,
+            'notify_on_issue' => 1,
+            'notify_on_return' => 1,
+            'notify_on_overdue' => 1
+        ];
+    }
+
+    // Apply environment variable fallbacks when database fields are not yet configured
+    $envUser = getenv('SMTP_USERNAME') ?: (getenv('SMTP_USER') ?: '');
+    $envPass = getenv('SMTP_PASSWORD') ?: (getenv('SMTP_PASS') ?: '');
+    $envHost = getenv('SMTP_HOST') ?: '';
+    $envPort = getenv('SMTP_PORT') ?: '';
+    $envSecure = getenv('SMTP_SECURE') ?: '';
+    $envSenderEmail = getenv('SENDER_EMAIL') ?: '';
+    $envSenderName = getenv('SENDER_NAME') ?: '';
+    $envBrevoKey = getenv('BREVO_API_KEY') ?: '';
+
+    if (empty($row['smtp_user']) && $envUser !== '') {
+        $row['smtp_user'] = trim($envUser);
+        if ($envHost !== '') $row['smtp_host'] = trim($envHost);
+        if ($envPort !== '') $row['smtp_port'] = (int)$envPort;
+        if ($envSecure !== '') $row['smtp_secure'] = trim($envSecure);
+    }
+    if (empty($row['smtp_pass']) && $envPass !== '') {
+        $row['smtp_pass'] = trim($envPass);
+    }
+    if (empty($row['sender_email'])) {
+        $row['sender_email'] = $envSenderEmail !== '' ? trim($envSenderEmail) : ($row['smtp_user'] ?? '');
+    }
+    if ($envSenderName !== '' && (empty($row['sender_name']) || $row['sender_name'] === 'Library Management System')) {
+        $row['sender_name'] = trim($envSenderName);
+    }
+    if (empty($row['brevo_api_key']) && $envBrevoKey !== '') {
+        $row['brevo_api_key'] = trim($envBrevoKey);
+    }
+    $envAppsScriptUrl = getenv('APPS_SCRIPT_URL') ?: '';
+    if (empty($row['apps_script_url']) && $envAppsScriptUrl !== '') {
+        $row['apps_script_url'] = trim($envAppsScriptUrl);
+    }
+
+    return $row;
+}
+
+/**
+ * Instantiate configured mailer (Apps Script / Brevo HTTPS API if configured, else SMTP)
+ */
+function createLibraryMailer($settings) {
+    return new GmailMailer(
+        $settings['smtp_host'] ?? 'smtp.gmail.com',
+        $settings['smtp_port'] ?? 587,
+        $settings['smtp_secure'] ?? 'tls',
+        $settings['smtp_user'] ?? '',
+        $settings['smtp_pass'] ?? '',
+        $settings['sender_email'] ?? '',
+        $settings['sender_name'] ?? 'Library Management System',
+        20,
+        $settings['brevo_api_key'] ?? '',
+        $settings['apps_script_url'] ?? ''
+    );
 }
 
 /**
@@ -178,15 +237,7 @@ HTML;
     $subject = "📚 Book Issued: {$data['book_title']} - Library Management";
     $html = wrapInHtmlTemplate("Book Issue Receipt", "Issued Successfully", "#10b981", $content, $settings['sender_name']);
 
-    $mailer = new GmailMailer(
-        $settings['smtp_host'],
-        $settings['smtp_port'],
-        $settings['smtp_secure'],
-        $settings['smtp_user'],
-        $settings['smtp_pass'],
-        $settings['sender_email'],
-        $settings['sender_name']
-    );
+    $mailer = createLibraryMailer($settings);
 
     $sent = $mailer->send($data['student_email'], $data['student_name'], $subject, $html);
     $status = $sent ? 'Sent' : 'Failed';
@@ -279,15 +330,7 @@ HTML;
     $subject = "↩️ Book Returned: {$data['book_title']} - Return Receipt";
     $html = wrapInHtmlTemplate("Return Confirmation", "Returned", "#3b82f6", $content, $settings['sender_name']);
 
-    $mailer = new GmailMailer(
-        $settings['smtp_host'],
-        $settings['smtp_port'],
-        $settings['smtp_secure'],
-        $settings['smtp_user'],
-        $settings['smtp_pass'],
-        $settings['sender_email'],
-        $settings['sender_name']
-    );
+    $mailer = createLibraryMailer($settings);
 
     $sent = $mailer->send($data['student_email'], $data['student_name'], $subject, $html);
     $status = $sent ? 'Sent' : 'Failed';
@@ -369,15 +412,7 @@ HTML;
     $subject = "⚠️ URGENT: Overdue Book Notice - {$data['book_title']}";
     $html = wrapInHtmlTemplate("Overdue Book Notice", "Overdue Alert", "#ef4444", $content, $settings['sender_name']);
 
-    $mailer = new GmailMailer(
-        $settings['smtp_host'],
-        $settings['smtp_port'],
-        $settings['smtp_secure'],
-        $settings['smtp_user'],
-        $settings['smtp_pass'],
-        $settings['sender_email'],
-        $settings['sender_name']
-    );
+    $mailer = createLibraryMailer($settings);
 
     $sent = $mailer->send($data['student_email'], $data['student_name'], $subject, $html);
     $status = $sent ? 'Sent' : 'Failed';
@@ -441,15 +476,7 @@ HTML;
     $subject = "⏰ Reminder: Your book '{$data['book_title']}' is due {$daysText}";
     $html = wrapInHtmlTemplate("Upcoming Due Date Reminder", "Reminder", "#f59e0b", $content, $settings['sender_name']);
 
-    $mailer = new GmailMailer(
-        $settings['smtp_host'],
-        $settings['smtp_port'],
-        $settings['smtp_secure'],
-        $settings['smtp_user'],
-        $settings['smtp_pass'],
-        $settings['sender_email'],
-        $settings['sender_name']
-    );
+    $mailer = createLibraryMailer($settings);
 
     $sent = $mailer->send($data['student_email'], $data['student_name'], $subject, $html);
     $status = $sent ? 'Sent' : 'Failed';
@@ -479,15 +506,7 @@ HTML;
 
     $html = wrapInHtmlTemplate($subject, "Announcement", "#6366f1", $content, $settings['sender_name']);
 
-    $mailer = new GmailMailer(
-        $settings['smtp_host'],
-        $settings['smtp_port'],
-        $settings['smtp_secure'],
-        $settings['smtp_user'],
-        $settings['smtp_pass'],
-        $settings['sender_email'],
-        $settings['sender_name']
-    );
+    $mailer = createLibraryMailer($settings);
 
     $sent = $mailer->send($toEmail, $toName, $subject, $html);
     $status = $sent ? 'Sent' : 'Failed';
@@ -504,18 +523,24 @@ HTML;
 function sendTestNotification($conn, $testEmail) {
     $settings = getEmailSettings($conn);
     $time = date('Y-m-d H:i:s');
+    $transportLabel = !empty($settings['apps_script_url'])
+        ? "Google Apps Script (Gmail HTTPS)"
+        : (!empty($settings['brevo_api_key'])
+            ? "Brevo HTTPS API (Port 443)"
+            : "{$settings['smtp_host']}:{$settings['smtp_port']} ({$settings['smtp_secure']})");
+    $senderDisplay = !empty($settings['sender_email']) ? $settings['sender_email'] : ($settings['smtp_user'] ?? '');
 
     $content = <<<HTML
 <div style="text-align: center; padding: 15px 0;">
     <div style="font-size: 42px; margin-bottom: 10px;">🎉</div>
-    <h3 style="color: #0f172a; margin: 0 0 10px;">Gmail SMTP Connected Successfully!</h3>
+    <h3 style="color: #0f172a; margin: 0 0 10px;">Email System Connected Successfully!</h3>
     <p style="color: #475569; font-size: 14px; max-width: 480px; margin: 0 auto 15px;">
         Your Library Management System is now fully configured to send automated notifications for book issues, returns, due reminders, and overdue alerts.
     </p>
     <div style="display: inline-block; background-color: #f1f5f9; padding: 10px 18px; border-radius: 6px; font-size: 13px; color: #334155; border: 1px solid #e2e8f0;">
         <strong>Verified At:</strong> {$time}<br>
-        <strong>SMTP Host:</strong> {$settings['smtp_host']}:{$settings['smtp_port']} ({$settings['smtp_secure']})<br>
-        <strong>Sender:</strong> {$settings['sender_email']}
+        <strong>Delivery Method:</strong> {$transportLabel}<br>
+        <strong>Sender:</strong> {$senderDisplay}
     </div>
 </div>
 HTML;
@@ -523,15 +548,7 @@ HTML;
     $subject = "✅ Test Email: Gmail Notification System is Working!";
     $html = wrapInHtmlTemplate("Gmail Connection Verified", "System Test", "#10b981", $content, $settings['sender_name']);
 
-    $mailer = new GmailMailer(
-        $settings['smtp_host'],
-        $settings['smtp_port'],
-        $settings['smtp_secure'],
-        $settings['smtp_user'],
-        $settings['smtp_pass'],
-        $settings['sender_email'],
-        $settings['sender_name']
-    );
+    $mailer = createLibraryMailer($settings);
 
     $sent = $mailer->send($testEmail, "Library Admin", $subject, $html);
     $status = $sent ? 'Sent' : 'Failed';

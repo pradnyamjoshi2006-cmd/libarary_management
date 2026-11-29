@@ -103,6 +103,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $emailRes = sendReturnNotification($conn, $issue_id, $fineAmount);
         if ($emailRes['success']) {
             $emailNotice = " 📧 Return receipt sent to student via Gmail.";
+        } else {
+            $emailNotice = " ⚠️ (Email delivery note: " . htmlspecialchars($emailRes['message']) . ")";
         }
 
         if ($fineAmount > 0) {

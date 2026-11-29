@@ -18,6 +18,8 @@ class GmailMailer {
     private $fromEmail;
     private $fromName;
     private $timeout;
+    private $brevoApiKey;
+    private $appsScriptUrl;
     private $lastError = "";
     private $logs = [];
 
@@ -29,7 +31,9 @@ class GmailMailer {
         $password = "",
         $fromEmail = "",
         $fromName = "Library Management System",
-        $timeout = 20
+        $timeout = 20,
+        $brevoApiKey = "",
+        $appsScriptUrl = ""
     ) {
         $this->host = !empty($host) ? trim($host) : "smtp.gmail.com";
         $this->port = (int)($port ?: 587);
@@ -40,6 +44,8 @@ class GmailMailer {
         $this->fromEmail = !empty($fromEmail) ? trim($fromEmail) : $this->username;
         $this->fromName = !empty($fromName) ? trim($fromName) : "Library Management System";
         $this->timeout = (int)$timeout;
+        $this->brevoApiKey = trim((string)$brevoApiKey);
+        $this->appsScriptUrl = trim((string)$appsScriptUrl);
     }
 
     public function getLastError() {
@@ -74,7 +80,7 @@ class GmailMailer {
     }
 
     /**
-     * Send an HTML email
+     * Send an HTML email (via Brevo HTTPS API if configured, otherwise via SMTP)
      */
     public function send($toEmail, $toName, $subject, $htmlBody, $altBody = "") {
         $toEmail = trim($toEmail);
@@ -83,8 +89,16 @@ class GmailMailer {
             return false;
         }
 
+        if (!empty($this->appsScriptUrl)) {
+            return $this->sendViaAppsScript($toEmail, $toName, $subject, $htmlBody, $altBody);
+        }
+
+        if (!empty($this->brevoApiKey)) {
+            return $this->sendViaBrevoApi($toEmail, $toName, $subject, $htmlBody, $altBody);
+        }
+
         if (empty($this->username) || empty($this->password)) {
-            $this->lastError = "Gmail SMTP is not configured. Please enter your Gmail and 16-character Google App Password.";
+            $this->lastError = "Email is not configured. Add APPS_SCRIPT_URL or BREVO_API_KEY (for Render Free), or Gmail SMTP credentials.";
             return false;
         }
 
@@ -182,10 +196,163 @@ class GmailMailer {
     }
 
     /**
+     * Execute an HTTPS JSON POST request (cURL with stream fallback)
+     */
+    private function postJson($url, $payload, $headers = [], $followRedirects = false) {
+        $jsonPayload = json_encode($payload);
+        $statusCode = 0;
+        $responseBody = "";
+        $transportError = "";
+
+        if (function_exists("curl_init")) {
+            $ch = curl_init($url);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $jsonPayload);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, $followRedirects);
+            curl_setopt($ch, CURLOPT_TIMEOUT, $this->timeout);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+            $responseBody = curl_exec($ch);
+            if ($responseBody === false) {
+                $transportError = curl_error($ch);
+            }
+            $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+        } else {
+            $ctx = stream_context_create([
+                "http" => [
+                    "method" => "POST",
+                    "header" => implode("\r\n", $headers),
+                    "content" => $jsonPayload,
+                    "timeout" => $this->timeout,
+                    "follow_location" => $followRedirects ? 1 : 0,
+                    "ignore_errors" => true
+                ]
+            ]);
+            $responseBody = @file_get_contents($url, false, $ctx);
+            if (isset($http_response_header) && is_array($http_response_header)) {
+                foreach ($http_response_header as $hdr) {
+                    if (preg_match('/^HTTP\/\S+\s+(\d{3})\b/', $hdr, $m)) {
+                        $statusCode = (int)$m[1];
+                    }
+                }
+            }
+            if ($responseBody === false) {
+                $transportError = "HTTPS request failed.";
+            }
+        }
+
+        return [
+            "status" => $statusCode,
+            "body" => (string)$responseBody,
+            "error" => $transportError
+        ];
+    }
+
+    /**
+     * Send email directly from your Gmail via a free Google Apps Script Web App (port 443)
+     */
+    private function sendViaAppsScript($toEmail, $toName, $subject, $htmlBody, $altBody = "") {
+        if (!filter_var($this->appsScriptUrl, FILTER_VALIDATE_URL)) {
+            $this->lastError = "Invalid Google Apps Script URL.";
+            return false;
+        }
+
+        if (empty($altBody)) {
+            $altBody = strip_tags(str_replace(["<br>", "<br/>", "<br />", "</p>"], "\r\n", $htmlBody));
+        }
+
+        $res = $this->postJson(
+            $this->appsScriptUrl,
+            [
+                "to" => $toEmail,
+                "name" => $this->fromName,
+                "subject" => $subject,
+                "html" => $htmlBody,
+                "text" => $altBody
+            ],
+            ["Content-Type: application/json"],
+            true
+        );
+
+        if ($res["error"] !== "") {
+            $this->lastError = "Apps Script HTTPS connection error: " . $res["error"];
+            return false;
+        }
+
+        $decoded = json_decode($res["body"], true);
+        if ($res["status"] >= 200 && $res["status"] < 300 && (!is_array($decoded) || !empty($decoded["ok"]))) {
+            $this->log("Email sent via Google Apps Script (HTTP {$res['status']}).");
+            return true;
+        }
+
+        $msg = is_array($decoded) ? ($decoded["error"] ?? $res["body"]) : $res["body"];
+        $this->lastError = "Apps Script Error (HTTP {$res['status']}): " . (trim((string)$msg) ?: "Unknown error");
+        return false;
+    }
+
+    /**
+     * Send email over HTTPS (port 443) using Brevo Transactional Email API
+     */
+    private function sendViaBrevoApi($toEmail, $toName, $subject, $htmlBody, $altBody = "") {
+        $senderEmail = $this->fromEmail ?: $this->username;
+        if (!filter_var($senderEmail, FILTER_VALIDATE_EMAIL)) {
+            $this->lastError = "Sender email is required for Brevo API (set SMTP_USERNAME or Sender Email).";
+            return false;
+        }
+
+        if (empty($altBody)) {
+            $altBody = strip_tags(str_replace(["<br>", "<br/>", "<br />", "</p>"], "\r\n", $htmlBody));
+        }
+
+        $res = $this->postJson(
+            "https://api.brevo.com/v3/smtp/email",
+            [
+                "sender" => [
+                    "name" => $this->fromName,
+                    "email" => $senderEmail
+                ],
+                "to" => [[
+                    "email" => $toEmail,
+                    "name" => !empty($toName) ? $toName : $toEmail
+                ]],
+                "subject" => $subject,
+                "htmlContent" => $htmlBody,
+                "textContent" => $altBody
+            ],
+            [
+                "accept: application/json",
+                "api-key: " . $this->brevoApiKey,
+                "content-type: application/json"
+            ],
+            false
+        );
+
+        if ($res["error"] !== "") {
+            $this->lastError = "Brevo HTTPS connection error: " . $res["error"];
+            return false;
+        }
+
+        if ($res["status"] >= 200 && $res["status"] < 300) {
+            $this->log("Email accepted by Brevo HTTPS API (HTTP {$res['status']}).");
+            return true;
+        }
+
+        $decoded = json_decode($res["body"], true);
+        $apiMsg = $decoded["message"] ?? trim($res["body"]);
+        $this->lastError = "Brevo API Error (HTTP {$res['status']}): " . ($apiMsg ?: "Unknown error");
+        return false;
+    }
+
+    /**
      * Helper to establish socket connection and complete TLS + AUTH
      */
     private function connectAndAuth() {
         $context = stream_context_create([
+            "socket" => [
+                "bindto" => "0:0"
+            ],
             "ssl" => [
                 "verify_peer" => false,
                 "verify_peer_name" => false,
@@ -216,7 +383,8 @@ class GmailMailer {
         }
 
         // Send EHLO
-        $resp = $this->sendCommand($socket, "EHLO " . gethostname());
+        $ehloHost = gethostname() ?: "localhost";
+        $resp = $this->sendCommand($socket, "EHLO " . $ehloHost);
         if ($resp["code"] !== 250) {
             $this->lastError = "EHLO failed: " . $resp["message"];
             fclose($socket);
@@ -246,7 +414,7 @@ class GmailMailer {
             }
 
             // Resend EHLO over encrypted TLS stream
-            $resp = $this->sendCommand($socket, "EHLO " . gethostname());
+            $resp = $this->sendCommand($socket, "EHLO " . $ehloHost);
             if ($resp["code"] !== 250) {
                 $this->lastError = "EHLO after TLS failed: " . $resp["message"];
                 fclose($socket);

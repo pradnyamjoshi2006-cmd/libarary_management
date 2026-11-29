@@ -15,6 +15,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["action_save_settings"
     $smtp_pass = trim($_POST["smtp_pass"] ?? "");
     $sender_name = trim($_POST["sender_name"] ?? "Library Management System");
     $sender_email = trim($_POST["sender_email"] ?? $smtp_user);
+    $brevo_api_key = trim($_POST["brevo_api_key"] ?? "");
 
     $notifications_enabled = isset($_POST["notifications_enabled"]) ? 1 : 0;
     $notify_on_issue = isset($_POST["notify_on_issue"]) ? 1 : 0;
@@ -24,14 +25,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["action_save_settings"
     $stmt = $conn->prepare("
         UPDATE email_settings
         SET smtp_host = ?, smtp_port = ?, smtp_secure = ?, smtp_user = ?, smtp_pass = ?,
-            sender_name = ?, sender_email = ?, notifications_enabled = ?,
+            sender_name = ?, sender_email = ?, brevo_api_key = ?, notifications_enabled = ?,
             notify_on_issue = ?, notify_on_return = ?, notify_on_overdue = ?
         WHERE id = 1
     ");
     $stmt->bind_param(
-        "sisssssiiii",
+        "sissssssiiii",
         $smtp_host, $smtp_port, $smtp_secure, $smtp_user, $smtp_pass,
-        $sender_name, $sender_email, $notifications_enabled,
+        $sender_name, $sender_email, $brevo_api_key, $notifications_enabled,
         $notify_on_issue, $notify_on_return, $notify_on_overdue
     );
 
@@ -162,23 +163,34 @@ $logsResult = $conn->query("SELECT * FROM notification_logs ORDER BY log_id DESC
 // Fetch Student List for Custom Email Dropdown
 $studentsList = $conn->query("SELECT student_id, name, email, roll_no FROM students WHERE email IS NOT NULL AND email != '' ORDER BY name ASC");
 
-$isSmtpConfigured = !empty($settings["smtp_user"]) && !empty($settings["smtp_pass"]);
+$hasAppsScript = !empty($settings["apps_script_url"]);
+$hasBrevoKey = !empty($settings["brevo_api_key"]);
+$isSmtpConfigured = $hasAppsScript || $hasBrevoKey || (!empty($settings["smtp_user"]) && !empty($settings["smtp_pass"]));
+$displaySender = !empty($settings["sender_email"]) ? $settings["sender_email"] : ($settings["smtp_user"] ?? "");
 ?>
 
 <!-- Page Header -->
 <div class="page-header">
     <div class="page-header-text">
         <h1><span>📧</span> Gmail Notification Engine</h1>
-        <p>Send automated book issue receipts, return confirmations, and instant overdue warning alerts via Gmail SMTP.</p>
+        <p>Send automated book issue receipts, return confirmations, and instant overdue warning alerts.</p>
     </div>
     <div class="page-header-actions">
-        <?php if ($isSmtpConfigured): ?>
+        <?php if ($hasAppsScript): ?>
+            <span class="badge badge-success" style="font-size: 13px; padding: 7px 14px;">
+                ● Gmail Apps Script Relay Active
+            </span>
+        <?php elseif ($hasBrevoKey): ?>
+            <span class="badge badge-success" style="font-size: 13px; padding: 7px 14px;">
+                ● Brevo HTTPS API Active (<?= htmlspecialchars($displaySender ?: 'Configured') ?>)
+            </span>
+        <?php elseif ($isSmtpConfigured): ?>
             <span class="badge badge-success" style="font-size: 13px; padding: 7px 14px;">
                 ● Gmail SMTP Connected (<?= htmlspecialchars($settings["smtp_user"]) ?>)
             </span>
         <?php else: ?>
             <span class="badge badge-warning" style="font-size: 13px; padding: 7px 14px;">
-                ⚠️ Gmail Setup Incomplete
+                ⚠️ Email Setup Incomplete
             </span>
         <?php endif; ?>
     </div>
@@ -223,9 +235,9 @@ $isSmtpConfigured = !empty($settings["smtp_user"]) && !empty($settings["smtp_pas
 
     <div class="stat-card blue">
         <div class="stat-info">
-            <h3>SMTP Status</h3>
-            <div class="stat-number" style="font-size: 20px; margin-top: 6px;"><?= $isSmtpConfigured ? 'Active' : 'Unset' ?></div>
-            <div class="stat-sub"><?= htmlspecialchars($settings["smtp_host"]) ?></div>
+            <h3>Email Engine</h3>
+            <div class="stat-number" style="font-size: 20px; margin-top: 6px;"><?= $hasAppsScript ? 'Apps Script' : ($hasBrevoKey ? 'Brevo API' : ($isSmtpConfigured ? 'SMTP Active' : 'Unset')) ?></div>
+            <div class="stat-sub"><?= ($hasAppsScript || $hasBrevoKey) ? 'HTTPS Port 443 (Render Ready)' : htmlspecialchars($settings["smtp_host"]) ?></div>
         </div>
         <div class="stat-icon">⚙️</div>
     </div>
@@ -442,22 +454,30 @@ $isSmtpConfigured = !empty($settings["smtp_user"]) && !empty($settings["smtp_pas
                             </div>
 
                             <div class="form-group full-width">
-                                <label class="form-label">Your Gmail Address (SMTP Username) <span class="required">*</span></label>
-                                <input type="email" name="smtp_user" class="form-control" placeholder="yourlibrary@gmail.com" value="<?= htmlspecialchars($settings['smtp_user']) ?>" required>
+                                <label class="form-label">Your Gmail Address (SMTP Username)</label>
+                                <input type="email" name="smtp_user" class="form-control" placeholder="yourlibrary@gmail.com" value="<?= htmlspecialchars($settings['smtp_user']) ?>">
                                 <div class="form-hint">The Gmail account from which library notifications will be sent</div>
                             </div>
 
                             <div class="form-group full-width">
-                                <label class="form-label">Google 16-Character App Password <span class="required">*</span></label>
-                                <input type="password" name="smtp_pass" class="form-control" placeholder="e.g. abcd efgh ijkl mnop" value="<?= htmlspecialchars($settings['smtp_pass']) ?>" required>
+                                <label class="form-label">Google 16-Character App Password</label>
+                                <input type="password" name="smtp_pass" class="form-control" placeholder="e.g. abcd efgh ijkl mnop" value="<?= htmlspecialchars($settings['smtp_pass']) ?>">
                                 <div class="form-hint">
-                                    Generated from Google Account Security. <em>(Spaces are automatically removed).</em>
+                                    For direct SMTP (local/paid hosts). Note: Render Free tier blocks SMTP ports 465/587 — use Brevo API Key below instead.
                                 </div>
                             </div>
 
                             <div class="form-group full-width">
                                 <label class="form-label">Sender Email Address</label>
                                 <input type="email" name="sender_email" class="form-control" placeholder="Leave empty to use Gmail address above" value="<?= htmlspecialchars($settings['sender_email']) ?>">
+                            </div>
+
+                            <div class="form-group full-width">
+                                <label class="form-label">Brevo API Key (Recommended for Render Free Tier)</label>
+                                <input type="password" name="brevo_api_key" class="form-control" placeholder="xkeysib-... (or set BREVO_API_KEY in Render Environment)" value="<?= htmlspecialchars($settings['brevo_api_key'] ?? '') ?>">
+                                <div class="form-hint">
+                                    Sends via HTTPS (Port 443) so it works on Render Free tier without blocked SMTP ports.
+                                </div>
                             </div>
                         </div>
 
